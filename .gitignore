@@ -1,0 +1,33 @@
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.ipynb_checkpoints/
+
+# Virtual environments
+venv/
+.env/
+.venv/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+*.code-workspace
+
+# Data files (too large)
+*.zip
+*.csv
+*.geojson
+*.pkl
+*.shp
+*.dbf
+*.cpg
+*.shx
+
+# Secrets
+*.pem
+*.key
+*.env

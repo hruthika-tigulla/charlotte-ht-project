@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Harris Teeter – Charlotte Expansion (Approach 2)</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+ integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+
+<style>
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; }
+  header { background:#006d68; color:#fff; padding:12px 18px; font-weight:700; font-size:22px; box-shadow:0 2px 6px rgba(0,0,0,.2); }
+  #map { position:absolute; top:64px; bottom:0; left:360px; right:0; }
+  .panel { position:absolute; top:76px; left:12px; width:330px; background:#fff; padding:14px; border-radius:12px; box-shadow:0 10px 24px rgba(0,0,0,.12); z-index:1000; }
+  .panel h3 { margin:0 0 12px; }
+  .row { margin-bottom:10px; }
+  input { width: 130px; }
+  ol#top-list { padding-left:18px; }
+  .kpi { font-size:13px; line-height:1.35; }
+  .kpi strong { display:inline-block; width:190px; }
+</style>
+</head>
+<body>
+<header>Harris Teeter – Charlotte Expansion </header>
+
+<div class="panel">
+  <h3> Heatmap</h3>
+  <!-- default values set to your tuned params -->
+  <div class="row">Radius (miles): <input id="radius" type="number" step="0.5" value="4.0"></div>
+  <div class="row">Beta (distance sensitivity): <input id="beta" type="number" step="0.1" value="2.0"></div>
+  <div class="row">Lambda (competition penalty): <input id="lambda" type="number" step="0.05" value="0.15"></div>
+  <div class="row">K nearest competitors: <input id="K" type="number" step="1" value="3"></div>
+  <div class="row"><button id="recompute">Recompute</button></div>
+  <hr/>
+  <div><strong>Top-10 Results (with intermediary metrics)</strong></div>
+  <ol id="top-list"></ol>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+ integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+<script>
+/* ---- Map setup ---- */
+const map = L.map("map").setView([35.2271, -80.8431], 11);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"&copy; OpenStreetMap"}).addTo(map);
+
+/* layers + a single persistent control (prevents duplicates) */
+let heatLayer=null, htLayer=null, compLayer=null, topLayer=null;
+let layersControl = L.control.layers(null, null, {collapsed:false}).addTo(map);
+
+/* util */
+const fmt0 = n => Number.isFinite(n) ? n.toFixed(0) : "0";
+const fmt2 = n => Number.isFinite(n) ? n.toFixed(2) : "0.00";
+const money = n => Number.isFinite(n) ? n.toLocaleString(undefined,{maximumFractionDigits:0}) : "0";
+
+/* clear overlays from map AND from the control */
+function clearOverlays(){
+  const overlays = [heatLayer, htLayer, compLayer, topLayer];
+  overlays.forEach(l => {
+    if (l) {
+      map.removeLayer(l);
+      // remove from the layers control if present
+      try { layersControl.removeLayer(l); } catch(_) {}
+    }
+  });
+  heatLayer = htLayer = compLayer = topLayer = null;
+}
+
+function draw(payload){
+  clearOverlays();
+
+  if (payload.heat_points && payload.heat_points.length){
+    heatLayer = L.heatLayer(payload.heat_points,{radius:18,blur:16,maxZoom:14}).addTo(map);
+    layersControl.addOverlay(heatLayer, "Heat");
+  }
+  if (payload.existing_ht && payload.existing_ht.length){
+    htLayer = L.layerGroup(payload.existing_ht.map(
+      ([lat,lon]) => L.circleMarker([lat,lon],{radius:5,color:"#00897B",weight:1}).bindTooltip("Harris Teeter")
+    )).addTo(map);
+    layersControl.addOverlay(htLayer, "Harris Teeter");
+  }
+  if (payload.competitors && payload.competitors.length){
+    compLayer = L.layerGroup(payload.competitors.map(
+      ([lat,lon]) => L.circleMarker([lat,lon],{radius:3,color:"#F4511E",weight:1}).bindTooltip("Competitor")
+    )).addTo(map);
+    layersControl.addOverlay(compLayer, "Competitors");
+  }
+
+  const ol = document.getElementById("top-list");
+  ol.innerHTML = "";
+  if (payload.top10 && payload.top10.length){
+    topLayer = L.layerGroup();
+    payload.top10.forEach((p,i)=>{
+      const m = L.marker([p.lat,p.lon]).bindPopup(
+        `<b>#${i+1}</b><br/>
+         score: ${fmt0(p.score)}<br/>
+         stores/10k: ${fmt2(p.stores_per_10k)}<br/>
+         access (m): ${fmt0(p.access_len_m)}<br/>
+         median income (5mi): $${money(p.income_med)}`
+      );
+      topLayer.addLayer(m);
+
+      const li = document.createElement("li");
+      li.innerHTML = `#${i+1} • score=${fmt0(p.score)}<br/>
+        <span class="kpi">
+          <strong>Stores per 10k (5mi):</strong> ${fmt2(p.stores_per_10k)}<br/>
+          <strong>Accessibility (road m):</strong> ${fmt0(p.access_len_m)}<br/>
+          <strong>Median income (5mi):</strong> $${money(p.income_med)}
+        </span>`;
+      li.style.marginBottom = "10px";
+      li.addEventListener("mouseenter",()=>m.openPopup());
+      ol.appendChild(li);
+    });
+    topLayer.addTo(map);
+    layersControl.addOverlay(topLayer, "Top-10");
+  }
+}
+
+/* recompute fetch */
+async function recompute(){
+  const body = {
+    radius_miles: parseFloat(document.getElementById("radius").value),
+    beta: parseFloat(document.getElementById("beta").value),
+    lambda: parseFloat(document.getElementById("lambda").value),
+    K: parseInt(document.getElementById("K").value,10)
+  };
+  try{
+    const res = await fetch("/recompute",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const payload = await res.json();
+    if(!payload.ok){ alert(payload.error || "Server error"); return; }
+    draw(payload);
+  }catch(e){
+    const q = new URLSearchParams(body).toString();
+    const res = await fetch("/recompute?"+q);
+    const payload = await res.json();
+    if(!payload.ok){ alert(payload.error || "Server error"); return; }
+    draw(payload);
+  }
+}
+
+/* wire up */
+document.getElementById("recompute").addEventListener("click", recompute);
+recompute();
+</script>
+</body>
+</html>
